@@ -61,7 +61,7 @@ secrets:
 ## Images and tags
 
 <!-- current-versions:start -->
-**Currently published:** MongoDB `9.0.8` and `8.0.38`, with `mongosh 2.14.2`. Last refreshed 2026-11-16.
+**Currently published:** MongoDB `9.0.8` and `8.0.38`, with `mongosh 2.14.3`. Last refreshed 2026-12-07.
 <!-- current-versions:end -->
 
 Everything is published to GHCR, and to Docker Hub once that's configured:
