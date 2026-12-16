@@ -5,8 +5,8 @@ Resolve the exact MongoDB Community + mongosh artifacts mongodb-slim should buil
 By default it tracks the newest supported LTS major lines automatically: it keeps
 the newest N major numbers (N defaults to 2), and a brand-new major is only
 adopted once its x.0.0 GA release is at least 21 days old. That gives a rolling
-window, for example 8.0 + 7.0 today, then 9.0 + 8.0 about three weeks after 9.0
-ships, with 7.0 dropping out of the builds at that point. You can override the
+window: 9.0 + 8.0 became the pair about three weeks after 9.0 shipped, and 7.0
+dropped out of the builds at that point. You can override the
 set explicitly with --majors "8.0 7.0" (used for manual builds).
 
 For each tracked major it finds the latest production, non-release-candidate
