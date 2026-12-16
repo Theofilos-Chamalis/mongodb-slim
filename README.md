@@ -2,6 +2,7 @@
 
 The leanest maintained MongoDB Community Server image on Docker Hub, built on [Chainguard Wolfi](https://github.com/wolfi-dev). It runs MongoDB's official binaries, works on both x86_64 and arm64, and behaves like the official `mongo` image, so you can drop it in without changing anything.
 
+[![Docker pulls](https://img.shields.io/docker/pulls/theofxam/mongodb-slim)](https://hub.docker.com/r/theofxam/mongodb-slim)
 [![build-and-publish](https://github.com/Theofilos-Chamalis/mongodb-slim/actions/workflows/build-and-publish.yml/badge.svg)](https://github.com/Theofilos-Chamalis/mongodb-slim/actions/workflows/build-and-publish.yml)
 
 > Unofficial community project. It is not affiliated with or endorsed by MongoDB, Inc. or Chainguard. MongoDB is a trademark of MongoDB, Inc. All this project does is repackage MongoDB's official, unmodified binaries. See [NOTICE.md](NOTICE.md).
@@ -14,17 +15,17 @@ Wolfi avoids the whole problem. It's a minimal, apk-based distro that uses glibc
 
 ## How small is it
 
-These are the compressed sizes, the number you actually download, measured from Docker Hub:
+These are compressed amd64 sizes, the number you actually download, measured on Docker Hub in December 2026:
 
-| Image | Compressed size |
-|---|---|
-| **mongodb-slim** | **~138 MB** |
-| chainguard/mongodb | ~184 MB |
-| bitnami/mongodb | ~269 MB |
-| mongodb/mongodb-community-server | ~330 MB |
-| official `mongo` | ~337 MB |
+| Image | MongoDB 9 | MongoDB 8 |
+|---|---|---|
+| **mongodb-slim** | **177 MB** | **143 MB** |
+| chainguard/mongodb (`latest`) | 181 MB | |
+| bitnami/mongodb (`latest`) | 353 MB | |
+| official `mongo` | 397 MB | 306 MB |
+| mongodb/mongodb-community-server (`latest`) | 414 MB | |
 
-That makes it the leanest maintained MongoDB image we could find: smaller than every mainstream option, including Chainguard's, and about 40% of the size of the official `mongo` image. It gets there by building on Wolfi, keeping only the libraries `mongod` actually links against, and shipping just `mongod` and `mongosh` (no `mongos` sharding router, which a single-container setup never uses).
+That makes it the smallest maintained MongoDB image we could find, and less than half the size of the official `mongo` image. It gets there by building on Wolfi, keeping only the libraries `mongod` actually links against, and shipping just `mongod` and `mongosh` (no `mongos` sharding router, which a single-container setup never uses). MongoDB 9 is larger in every image because the server itself grew.
 
 To be straight about it: this is not the tiniest MongoDB image that has ever existed. There are ancient 3.x and stripped-down community builds that are smaller. But among current, maintained, multi-arch images, nothing we compared beats it, and it does that without giving up `mongosh` or official-image compatibility.
 
@@ -35,7 +36,7 @@ docker run -d --name mongo -p 27017:27017 \
   -e MONGO_INITDB_ROOT_USERNAME=root \
   -e MONGO_INITDB_ROOT_PASSWORD=change-me \
   -v mongo-data:/data/db \
-  ghcr.io/theofilos-chamalis/mongodb-slim:8
+  ghcr.io/theofilos-chamalis/mongodb-slim:9
 
 docker exec -it mongo mongosh -u root -p change-me
 ```
@@ -45,7 +46,7 @@ With Compose:
 ```yaml
 services:
   mongo:
-    image: ghcr.io/theofilos-chamalis/mongodb-slim:8
+    image: ghcr.io/theofilos-chamalis/mongodb-slim:9
     restart: unless-stopped
     ports: ["27017:27017"]
     environment:
@@ -64,19 +65,21 @@ secrets:
 **Currently published:** MongoDB `9.0.9` and `8.0.40`, with `mongosh 2.14.4`. Last refreshed 2026-12-15.
 <!-- current-versions:end -->
 
-Everything is published to GHCR, and to Docker Hub once that's configured:
+Every image is published to both GHCR and Docker Hub:
 
 - `ghcr.io/theofilos-chamalis/mongodb-slim:<tag>`
 - `docker.io/theofxam/mongodb-slim:<tag>`
 
-| Tag | Points to |
-|---|---|
-| `latest` | the newest tracked release (8.0.x right now) |
-| `8`, `7` | the newest release in that major |
-| `8.0`, `7.0` | the newest patch in that minor |
-| `8.0.26`, `7.0.37`, ... | an exact version that never moves |
+| Tag | Example | Points to |
+|---|---|---|
+| `latest` | | the newest tracked release |
+| major | `9` | the newest release in that major |
+| minor | `9.0` | the newest patch in that minor |
+| exact version | `9.0.9` | one version that never moves |
 
-The tracked majors are MongoDB's currently supported LTS lines, set with `TRACKED_MAJORS` (default `8.0 7.0`). MongoDB 6.0 and older are end-of-life, so they're left out on purpose.
+Pin at least the major (`:9` or `:8`) in anything you care about. MongoDB can't start on data files from a much older major, so `latest` can break an existing volume when a new major arrives.
+
+The two newest MongoDB LTS majors are built. Older lines stop getting new builds, but their images stay available.
 
 ## Configuration
 
@@ -93,7 +96,7 @@ The first time the container starts with an empty `/data/db`, anything in `/dock
 Anything you put after the image name is passed straight to `mongod` (and the entrypoint still adds `--bind_ip_all` for you, so this stays reachable):
 
 ```bash
-docker run ghcr.io/theofilos-chamalis/mongodb-slim:8 mongod --replSet rs0
+docker run ghcr.io/theofilos-chamalis/mongodb-slim:9 mongod --replSet rs0
 ```
 
 ## Migrating from the official image
@@ -116,7 +119,7 @@ Two differences worth knowing about:
 
 ## Security
 
-- It uses glibc directly, with no shims. The binaries are MongoDB's official ones, unmodified, and we pick the `ubuntu2404` or `ubuntu2204` build so they line up with Wolfi's OpenSSL 3.
+- It uses glibc directly, with no shims. The binaries are MongoDB's official ones, unmodified, and we pick an Ubuntu build that lines up with Wolfi's OpenSSL 3.
 - `mongod` runs as a normal user (`mongodb`, uid 999). The entrypoint drops root with `su-exec`.
 - The image only carries what `mongod` actually links against (`libcurl`, `libssl3`, `libcrypto3`, `libgcc`), plus `mongosh`, `bash`, and `tini`. Nothing else.
 - Every binary is checked against a published SHA-256 during the build, so a bad download fails the build instead of shipping.
@@ -137,7 +140,7 @@ On startup you may see `mongod: /usr/lib/libcurl.so.4: no version information av
 
 ### Version policy
 
-It tracks the two newest MongoDB LTS major lines (8.0 and 7.0 today). When a new major ships, it is adopted automatically about three weeks after its GA date, and the oldest line drops out of the builds at the same time. So when 9.0 arrives you get 9.0 and 8.0, and 7.0 stops getting new builds. Images already published for a dropped line are left in place rather than deleted, so anything still pulling them keeps working. You can change how many lines are kept or the adoption delay with `KEEP_MAJORS` and `NEW_MAJOR_MIN_AGE_DAYS`, or pin an exact set with `TRACKED_MAJORS`.
+It tracks the two newest MongoDB LTS major lines. When a new major ships, it is adopted automatically about three weeks after its GA date, and the oldest line drops out of the builds at the same time. That is how 9.0 replaced 7.0. Images already published for a dropped line are left in place rather than deleted, so anything still pulling them keeps working. You can change how many lines are kept or the adoption delay with `KEEP_MAJORS` and `NEW_MAJOR_MIN_AGE_DAYS`, or pin an exact set with `TRACKED_MAJORS`.
 
 ## How it's tested
 
@@ -147,7 +150,7 @@ You can run the same test yourself:
 
 ```bash
 docker build -t mongodb-slim:test .
-./test/smoke-test.sh mongodb-slim:test 8.0.26
+./test/smoke-test.sh mongodb-slim:test 9.0.9
 ```
 
 ## Building it yourself
@@ -157,9 +160,9 @@ docker build -t mongodb-slim:test .
 docker buildx build --load -t mongodb-slim:test .
 
 # a specific version (checksums come from scripts/resolve-versions.py)
-docker buildx build --load -t mongodb-slim:7 \
-  --build-arg MONGO_VERSION=7.0.37 \
-  --build-arg MONGO_TARGET=ubuntu2204 \
+docker buildx build --load -t mongodb-slim:8 \
+  --build-arg MONGO_VERSION=8.0.40 \
+  --build-arg MONGO_TARGET=ubuntu2404 \
   --build-arg MONGO_SHA256_AMD64=... \
   --build-arg MONGO_SHA256_ARM64=... .
 ```
