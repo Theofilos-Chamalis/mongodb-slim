@@ -19,7 +19,7 @@ These are compressed amd64 sizes, the number you actually download, measured on 
 
 | Image | MongoDB 9 | MongoDB 8 |
 |---|---|---|
-| **mongodb-slim** | **177 MB** | **143 MB** |
+| **mongodb-slim** | **146 MB** | **116 MB** |
 | chainguard/mongodb (`latest`) | 181 MB | |
 | bitnami/mongodb (`latest`) | 353 MB | |
 | official `mongo` | 397 MB | 306 MB |
