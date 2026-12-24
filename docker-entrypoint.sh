@@ -105,16 +105,24 @@ if [ -n "$needInit" ]; then
 	tempPort=27017
 	# Start from the user's args but drop the networking and auth flags, since we
 	# want a temporary local server with no auth to do the bootstrapping on.
+	# --keyFile implies auth, so it goes too. --replSet goes when there is a root
+	# user to create: a replica set that isn't initiated yet accepts no writes.
 	tempArgs=()
+	createRoot=
+	if [ -n "${MONGO_INITDB_ROOT_USERNAME:-}" ] && [ -n "${MONGO_INITDB_ROOT_PASSWORD:-}" ]; then
+		createRoot=1
+	fi
 	skipNext=
 	for arg in "$@"; do
 		if [ -n "$skipNext" ]; then skipNext=; continue; fi
 		case "$arg" in
 			--auth | --bind_ip_all) continue ;;
-			--bind_ip | --port) skipNext=1; continue ;;
-			--bind_ip=* | --port=*) continue ;;
-			*) tempArgs+=( "$arg" ) ;;
+			--bind_ip | --port | --keyFile) skipNext=1; continue ;;
+			--bind_ip=* | --port=* | --keyFile=*) continue ;;
+			--replSet) if [ -n "$createRoot" ]; then skipNext=1; continue; fi ;;
+			--replSet=*) if [ -n "$createRoot" ]; then continue; fi ;;
 		esac
+		tempArgs+=( "$arg" )
 	done
 	tempArgs+=( --bind_ip 127.0.0.1 --port "$tempPort" )
 
@@ -124,7 +132,7 @@ if [ -n "$needInit" ]; then
 	_wait_for_mongod "$tempPort"
 
 	# Bootstrap the root user (server is unauthenticated at this point).
-	if [ -n "${MONGO_INITDB_ROOT_USERNAME:-}" ] && [ -n "${MONGO_INITDB_ROOT_PASSWORD:-}" ]; then
+	if [ -n "$createRoot" ]; then
 		echo "mongodb-slim: creating root user '${MONGO_INITDB_ROOT_USERNAME}'"
 		MONGO_INITDB_ROOT_USERNAME="$MONGO_INITDB_ROOT_USERNAME" \
 		MONGO_INITDB_ROOT_PASSWORD="$MONGO_INITDB_ROOT_PASSWORD" \

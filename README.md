@@ -25,7 +25,7 @@ These are compressed amd64 sizes, the number you actually download, measured on 
 | official `mongo` | 397 MB | 306 MB |
 | mongodb/mongodb-community-server (`latest`) | 414 MB | |
 
-That makes it the smallest maintained MongoDB image we could find, and less than half the size of the official `mongo` image. It gets there by building on Wolfi, keeping only the libraries `mongod` actually links against, and shipping just `mongod` and `mongosh` (no `mongos` sharding router, which a single-container setup never uses). MongoDB 9 is larger in every image because the server itself grew.
+That makes it the smallest maintained MongoDB image we could find, and less than half the size of the official `mongo` image. It gets there by building on Wolfi, keeping only the libraries `mongod` actually links against, and shipping just `mongod` and `mongosh` (no `mongos` sharding router, which a single-container setup never uses). The layers are compressed with zstd, which needs Docker 23.0, containerd 1.5 or newer to pull. MongoDB 9 is larger in every image because the server itself grew.
 
 To be straight about it: this is not the tiniest MongoDB image that has ever existed. There are ancient 3.x and stripped-down community builds that are smaller. But among current, maintained, multi-arch images, nothing we compared beats it, and it does that without giving up `mongosh` or official-image compatibility.
 
@@ -107,15 +107,17 @@ This is meant to be a straight swap. Point your `image:` at `mongodb-slim`, leav
 - **Same init directory:** `/docker-entrypoint-initdb.d`, with `.js` files run through `mongosh` and `.sh` files sourced, on the first start only.
 - **Same auth behavior:** creating a root user from those variables turns on `--auth`, exactly like upstream.
 - **Same networking:** `--bind_ip_all` is added for you unless you set your own bind option, so `docker run -p 27017:27017` works even when you override the command (for example `mongod --replSet rs0`).
+- **Same first start with a replica set:** `--replSet` and `--keyFile` work together with a root user. Run `rs.initiate()` yourself once the container is healthy.
 - **Same command handling:** arguments after the image name go straight to `mongod`, and non-mongod commands like `mongosh` or `bash` run as-is.
 - **Same layout:** data lives in `/data/db`, it listens on 27017, and it runs as a non-root user.
 
 Each of these is checked on every build, on both amd64 and arm64, by [`test/smoke-test.sh`](test/smoke-test.sh), so they don't quietly regress.
 
-Two differences worth knowing about:
+Three differences worth knowing about:
 
 - There is no `mongos` (the sharding-cluster router). A single-container deployment never runs it. If you specifically need a `mongos` node, run it from the official image.
 - Bind address and dbPath are read from command-line flags, not from a YAML file passed with `--config`. If you use a config file that sets `net.bindIp` or `storage.dbPath`, pass those as flags too. `numactl` is also not used.
+- There is a built-in healthcheck. It pings the server on the `--port` you set, and only passes once first-run initialization is done.
 
 ## Security
 
@@ -135,7 +137,8 @@ On startup you may see `mongod: /usr/lib/libcurl.so.4: no version information av
 - A daily job checks MongoDB's release feed and builds any new version that isn't published yet, so a new release usually shows up within a day without anyone doing anything.
 - A weekly job rebuilds everything on the latest Wolfi base, so security fixes in the base flow through even when MongoDB itself hasn't changed.
 - Every few weeks a small job refreshes the "currently published" line above, which also keeps GitHub's scheduled jobs from going idle.
-- The Docker Hub description is kept in sync with this README, and untagged image layers on GHCR are pruned on a schedule so they don't pile up.
+- The Docker Hub description is kept in sync with this README.
+- After every publish, each tag is checked by fetching all of its per-platform images. The daily job repeats that check for the current versions on GHCR and rebuilds any that can't be pulled.
 - Version selection lives in [`scripts/resolve-versions.py`](scripts/resolve-versions.py); the build itself is in [`build-and-publish.yml`](.github/workflows/build-and-publish.yml).
 
 ### Version policy
@@ -144,7 +147,7 @@ It tracks the two newest MongoDB LTS major lines. When a new major ships, it is 
 
 ## How it's tested
 
-Nothing gets published until it passes. Every version is built for both amd64 (on `ubuntu-latest`) and arm64 (on `ubuntu-24.04-arm`), natively, and run through [`test/smoke-test.sh`](test/smoke-test.sh). It exercises a real container end to end: it starts and goes healthy, reports the right version, runs as a non-root user, has clean library linkage, uses OpenSSL 3 and WiredTiger, and keeps its data across a restart. It also covers the official-image behaviors that make migration safe: enforced auth, authenticated reads and writes, both `.js` and `.sh` init scripts, `_FILE` secrets, automatic `--bind_ip_all`, and non-mongod command passthrough.
+Nothing gets published until it passes. Every version is built for both amd64 (on `ubuntu-latest`) and arm64 (on `ubuntu-24.04-arm`), natively, and run through [`test/smoke-test.sh`](test/smoke-test.sh). It exercises a real container end to end: it starts and goes healthy, reports the right version, runs as a non-root user, has clean library linkage, uses OpenSSL 3 and WiredTiger, and keeps its data across a restart. It also covers the official-image behaviors that make migration safe: enforced auth, authenticated reads and writes, both `.js` and `.sh` init scripts, `_FILE` secrets, automatic `--bind_ip_all`, non-mongod command passthrough, and a first start with a replica set, a keyFile and a custom port.
 
 You can run the same test yourself:
 

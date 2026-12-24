@@ -19,9 +19,9 @@ name: build-and-publish
 on:
   push:
     branches: [main]
-    paths: [Dockerfile, docker-entrypoint.sh, "scripts/**", "test/**", ".github/workflows/build-and-publish.yml"]
+    paths: [Dockerfile, "docker-*.sh", "scripts/**", "test/**", ".github/workflows/build-and-publish.yml"]
   pull_request:
-    paths: [Dockerfile, docker-entrypoint.sh, "scripts/**", "test/**", ".github/workflows/build-and-publish.yml"]
+    paths: [Dockerfile, "docker-*.sh", "scripts/**", "test/**", ".github/workflows/build-and-publish.yml"]
   schedule:
     - cron: "23 5 * * *"     # daily 05:23 UTC, builds only new upstream versions
     - cron: "17 4 * * 1"     # Mondays 04:17 UTC, rebuilds everything for base CVEs
@@ -53,6 +53,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
+      - name: Test the version resolver
+        run: python3 -m unittest discover -s test
       - id: r
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -74,17 +76,15 @@ jobs:
           if [ "$force" = true ]; then
             matrix="$all"
           else
-            owner="${GITHUB_REPOSITORY_OWNER,,}"
-            token="$(curl -fsSL "https://ghcr.io/token?scope=repository:${owner}/mongodb-slim:pull" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])' 2>/dev/null || echo "")"
-            published="$(curl -fsSL -H "Authorization: Bearer ${token}" "https://ghcr.io/v2/${owner}/mongodb-slim/tags/list" 2>/dev/null | python3 -c 'import sys,json;print(" ".join(json.load(sys.stdin).get("tags") or []))' 2>/dev/null || echo "")"
-            echo "already published: ${published:-<none>}"
-            matrix="$(python3 - "$all" "$published" <<'PY'
-          import sys, json
-          images = json.loads(sys.argv[1])
-          published = set(sys.argv[2].split())
-          print(json.dumps([i for i in images if i["version"] not in published]))
-          PY
-          )"
+            # A version counts as published only if it can be pulled, so a
+            # damaged image is rebuilt too.
+            image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/mongodb-slim"
+            published=""
+            for v in $(jq -r '.[].version' <<< "$all"); do
+              if scripts/verify-published.sh "${image}:${v}"; then published="$published $v"; fi
+            done
+            matrix="$(jq -c --arg published "$published" \
+              'map(select(.version as $v | $published | split(" ") | index($v) | not))' <<< "$all")"
           fi
 
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
@@ -185,7 +185,9 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
+          # zstd layers are clearly smaller than gzip. force-compression also
+          # converts the layers that come out of the gzip build cache.
+          outputs: type=image,push=true,oci-mediatypes=true,compression=zstd,compression-level=19,force-compression=true
           provenance: true
           sbom: true
           tags: ${{ steps.cfg.outputs.refs }}
@@ -203,6 +205,11 @@ jobs:
             type=gha,scope=${{ matrix.image.version }}-amd64
             type=gha,scope=${{ matrix.image.version }}-arm64
           cache-to: type=gha,mode=max,scope=${{ matrix.image.version }}-multi
+
+      - name: Check that every pushed tag can be pulled
+        env:
+          REFS: ${{ steps.cfg.outputs.refs }}
+        run: xargs scripts/verify-published.sh <<< "$REFS"
 
       - name: Tag release v${{ matrix.image.version }}
         env:
@@ -261,7 +268,9 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      # A manual run of only an older major has no 'latest' image to feature.
       - name: Re-stamp moving tags from the newest version
+        if: steps.cfg.outputs.version != ''
         env:
           V: ${{ steps.cfg.outputs.version }}
           TAGS: ${{ steps.cfg.outputs.tags }}
