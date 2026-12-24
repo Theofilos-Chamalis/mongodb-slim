@@ -1,4 +1,5 @@
-# Keep the build context tiny. The build only needs the Dockerfile and the entrypoint.
+# Keep the build context tiny. The build only needs the Dockerfile and its two scripts.
 *
 !Dockerfile
 !docker-entrypoint.sh
+!docker-healthcheck.sh

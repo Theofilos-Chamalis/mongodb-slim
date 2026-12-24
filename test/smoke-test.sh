@@ -7,7 +7,8 @@
 # the behaviors that make this a drop-in replacement for the official mongo
 # image: startup, the version, non-root execution, clean library linkage,
 # OpenSSL 3, WiredTiger, auth, .js and .sh init scripts, --bind_ip_all, _FILE
-# secrets, non-mongod command passthrough, and data surviving a restart.
+# secrets, non-mongod command passthrough, data surviving a restart, and a first
+# start with a replica set, a keyFile and a custom port.
 #
 set -Eeuo pipefail
 
@@ -16,15 +17,21 @@ EXPECTED_VERSION="${2:-}"
 
 CID=""
 CID_FILE=""
+CID_RS=""
+KEY_VOLUME=""
 INITDIR="$(mktemp -d)"
 SECRETDIR="$(mktemp -d)"
+SLOWINITDIR="$(mktemp -d)"
 PASS=0
 FAIL=0
 
 cleanup() {
-	[ -n "$CID" ] && docker rm -f "$CID" >/dev/null 2>&1 || true
-	[ -n "$CID_FILE" ] && docker rm -f "$CID_FILE" >/dev/null 2>&1 || true
-	rm -rf "$INITDIR" "$SECRETDIR"
+	local cid
+	for cid in "$CID" "$CID_FILE" "$CID_RS"; do
+		[ -n "$cid" ] && docker rm -fv "$cid" >/dev/null 2>&1 || true
+	done
+	[ -n "$KEY_VOLUME" ] && docker volume rm "$KEY_VOLUME" >/dev/null 2>&1 || true
+	rm -rf "$INITDIR" "$SECRETDIR" "$SLOWINITDIR"
 }
 trap cleanup EXIT
 
@@ -162,6 +169,40 @@ if wait_healthy "$CID_FILE" 90 \
 else
 	bad "_FILE secret not honored"
 fi
+
+# First start with a root user, a replica set, a keyFile and a custom port. The
+# slow init script leaves time to look at the health while it initializes.
+echo "-- starting replica-set container --"
+echo 'sleep 8' > "$SLOWINITDIR/slow.sh"
+chmod -R a+rX "$SLOWINITDIR"
+KEY_VOLUME="$(docker volume create)"
+docker run --rm -v "$KEY_VOLUME:/keys" "$IMAGE" bash -c \
+	'echo c21va2UtdGVzdC1rZXk= > /keys/key && chown mongodb /keys/key && chmod 400 /keys/key'
+CID_RS="$(docker run -d \
+	-e MONGO_INITDB_ROOT_USERNAME=root \
+	-e MONGO_INITDB_ROOT_PASSWORD=trustno1 \
+	-v "$SLOWINITDIR:/docker-entrypoint-initdb.d:ro" \
+	-v "$KEY_VOLUME:/keys:ro" \
+	"$IMAGE" --replSet rs0 --keyFile /keys/key --port 27018)"
+
+for _ in $(seq 30); do
+	docker logs "$CID_RS" 2>&1 | grep -q 'running /docker-entrypoint-initdb.d/slow.sh' && break
+	sleep 1
+done
+healthcheck="$(docker inspect -f '{{join (slice .Config.Healthcheck.Test 1) " "}}' "$CID_RS")"
+if docker exec "$CID_RS" sh -c "$healthcheck" >/dev/null 2>&1; then
+	bad "healthy while init scripts are still running"
+else
+	ok "not healthy while init scripts are still running"
+fi
+
+wait_healthy "$CID_RS" 90 && ok "replica set with a custom port became healthy" || bad "replica set with a custom port never became healthy"
+primary="$(docker exec "$CID_RS" mongosh --quiet --port 27018 -u root -p trustno1 --authenticationDatabase admin --eval '
+	rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "127.0.0.1:27018" }] });
+	for (let i = 0; i < 30 && !db.hello().isWritablePrimary; i++) sleep(1000);
+	print(db.hello().isWritablePrimary);
+' 2>&1 | tail -1 | tr -d '\r')" || true
+[ "$primary" = "true" ] && ok "root user can initiate the replica set" || bad "replica set init failed: '$primary'"
 
 echo
 echo "== result: $PASS passed, $FAIL failed =="

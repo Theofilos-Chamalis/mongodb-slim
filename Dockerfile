@@ -108,13 +108,12 @@ RUN set -eux; \
     chown -R mongodb:mongodb /data/db /data/configdb
 
 COPY --from=fetch /rootfs/ /
-COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --chmod=0755 docker-entrypoint.sh docker-healthcheck.sh /usr/local/bin/
 
 # A quick sanity check that doubles as a linkage gate. Running each binary under
 # `set -e` means that if any required shared library can't be resolved, the
 # loader exits non-zero and the build fails right here instead of shipping.
 RUN set -eux; \
-    chmod 0755 /usr/local/bin/docker-entrypoint.sh; \
     ln -s /usr/local/bin/docker-entrypoint.sh /docker-entrypoint.sh; \
     mongod --version; \
     mongosh --version
@@ -132,9 +131,8 @@ LABEL org.opencontainers.image.title="mongodb-slim" \
 VOLUME /data/db
 EXPOSE 27017
 
-# ping does not require auth, so this works with and without --auth
 HEALTHCHECK --interval=10s --timeout=5s --start-period=45s --retries=6 \
-  CMD mongosh --quiet --host 127.0.0.1 --eval "db.adminCommand('ping').ok" | grep -q 1 || exit 1
+  CMD ["docker-healthcheck.sh"]
 
 # tini is PID 1 so signals and zombie processes are handled properly. The
 # entrypoint behaves like the official mongo image, including adding
