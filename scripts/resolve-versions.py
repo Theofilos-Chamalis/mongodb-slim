@@ -6,8 +6,9 @@ By default it tracks the newest supported LTS major lines automatically: it keep
 the newest N major numbers (N defaults to 2), and a brand-new major is only
 adopted once its x.0.0 GA release is at least 21 days old. That gives a rolling
 window: 9.0 + 8.0 became the pair about three weeks after 9.0 shipped, and 7.0
-dropped out of the builds at that point. You can override the
-set explicitly with --majors "8.0 7.0" (used for manual builds).
+dropped out of the builds at that point. You can pin the tracked
+set with --tracked-majors "8.0 7.0", or build only part of it with --majors "8.0".
+The 'latest' tag always belongs to the newest tracked major.
 
 For each tracked major it finds the latest production, non-release-candidate
 version, picks a glibc + OpenSSL-3 "targeted" tarball that exists for BOTH
@@ -17,7 +18,7 @@ resolves the latest mongosh (the OpenSSL-3 Linux build) and its checksums.
 Output is a single JSON document on stdout (see --images-only for just the list).
 
 Usage:
-    resolve-versions.py [--majors "8.0 7.0"] [--keep-majors 2]
+    resolve-versions.py [--majors "8.0"] [--tracked-majors "8.0 7.0"] [--keep-majors 2]
                         [--new-major-min-age-days 21] [--full-json PATH]
                         [--images-only] [--today YYYY-MM-DD]
 """
@@ -158,10 +159,12 @@ def resolve_mongosh():
     return version, shas["amd64"], shas["arm64"]
 
 
-def compute_tags(images):
-    """Assign version, X.Y, X and 'latest' tags across the resolved set."""
-    all_versions = [ver_tuple(i["version"]) for i in images]
-    global_max = max(all_versions)
+def compute_tags(images, latest_major):
+    """Assign version, X.Y and X tags, plus 'latest' to the latest_major image.
+
+    latest_major is passed in, not taken from images, because a manual run can
+    build just an older major, and that must not move 'latest' backwards.
+    """
     # highest version per leading component (holds the "8"/"7"/"9" tag)
     top_by_first = {}
     for i in images:
@@ -175,15 +178,17 @@ def compute_tags(images):
         tags = [i["version"], i["major"]]
         if vt == top_by_first[first]:
             tags.append(first)
-        if vt == global_max:
+        if i["major"] == latest_major:
             tags.append("latest")
         i["tags"] = list(dict.fromkeys(tags))
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--majors", default=os.environ.get("TRACKED_MAJORS", ""),
-                    help="explicit space-separated majors; blank means auto-select")
+    ap.add_argument("--majors", default="",
+                    help="build only these space-separated majors; blank means all tracked ones")
+    ap.add_argument("--tracked-majors", default=os.environ.get("TRACKED_MAJORS", ""),
+                    help="pin the tracked majors; blank means auto-select")
     ap.add_argument("--keep-majors", type=int, default=int(os.environ.get("KEEP_MAJORS", "2")))
     ap.add_argument("--new-major-min-age-days", type=int,
                     default=int(os.environ.get("NEW_MAJOR_MIN_AGE_DAYS", "21")))
@@ -194,14 +199,13 @@ def main():
 
     feed = load_full_json(args.full_json)
 
-    if args.majors.strip():
-        majors = args.majors.split()
-    else:
-        today = datetime.date.fromisoformat(args.today) if args.today else datetime.date.today()
-        majors = auto_tracked_majors(feed, args.keep_majors, args.new_major_min_age_days, today)
-        if not majors:
-            raise SystemExit("could not determine tracked majors automatically")
-    print(f"tracked majors: {' '.join(majors)}", file=sys.stderr)
+    today = datetime.date.fromisoformat(args.today) if args.today else datetime.date.today()
+    tracked = args.tracked_majors.split() or auto_tracked_majors(
+        feed, args.keep_majors, args.new_major_min_age_days, today)
+    if not tracked:
+        raise SystemExit("could not determine tracked majors automatically")
+    majors = args.majors.split() or tracked
+    print(f"tracked majors: {' '.join(tracked)}; building: {' '.join(majors)}", file=sys.stderr)
 
     msh_ver, msh_amd64, msh_arm64 = resolve_mongosh()
 
@@ -239,7 +243,7 @@ def main():
     if not images:
         raise SystemExit("resolved no images")
 
-    compute_tags(images)
+    compute_tags(images, latest_major=max(tracked, key=ver_tuple))
 
     if args.images_only:
         print(json.dumps(images))
